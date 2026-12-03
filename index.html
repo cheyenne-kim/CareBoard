@@ -1,0 +1,677 @@
+<!--
+  CareBoard — throwaway experience prototype (EAS 5720)
+
+  PROTOTYPE QUESTION
+    When someone other than the primary caregiver opens the board, can they add or find
+    today's update quickly and without instruction?
+    (Hypothesis: >= 70% of testers add or locate today's key update within 60 seconds,
+    without guidance.)
+
+  WHAT CHANGED IN THIS ITERATION (Module 12, from user testing)
+    1. Simpler Add-update flow — the tag (Meals, Mood, Meds, Visit, Other) is now OPTIONAL.
+       Type one line and Save (Add -> Save, typing goes straight into the box). Tags stay as
+       optional chips (tap again to un-pick). After saving, a banner confirms
+       "Posted, visible to ..." based on the poster's role and the sharing settings, then
+       disappears after a few seconds.
+    2. Current role is always clear — a "Viewing as: <role>" chip sits at the top of every
+       screen (the board and the Add / Need help sheets), with a one-line purpose under it.
+    3. Read-first view for distant family — Family opens on today's status and the latest
+       updates, in larger type, with NO "+ Add update" button. Instead each update has a
+       light "Saw this" reaction (Connie and the aides see "Sam saw this"), and open help
+       requests keep the "I've got it" claim.
+
+  THE THREE ROLES (switch with the buttons at the very top)
+    1. Caregiver (Connie) — "You control what others see and can post updates and help requests."
+       Full control: sharing settings, "+ Add update", "Need help" requests
+    2. Care aide (rotating staff) — "Read today's plan and post quick updates during your shift."
+       Sees what Connie shares; "+ Add update", tick meds AM/PM
+    3. Family (Sam, out of state) — "See how they're doing and respond to help requests."
+       Read-first: sees what Connie shares; reacts "Saw this" to updates, claims help requests
+
+  TASK TO GIVE EACH TESTER (say only this, then start the timer)
+    Care aide  -> "Add today's update."             (e.g. lunch, mood, a visit)
+    Family     -> "Find how she is doing today."     (also observe: do they notice / claim the help request?)
+    Caregiver  -> "Add today's update."             (optional: "Ask the family for help with something.")
+
+  BETWEEN TESTERS: tap "Reset demo" at the bottom of the page.
+  Everything is mock data stored in this browser only (localStorage). No network, no logging.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CareBoard</title>
+<style>
+  :root {
+    --bg: #f4f1ea;
+    --card: #ffffff;
+    --ink: #1a1a1a;
+    --muted: #555;
+    --line: #d8d3c8;
+    --accent: #1f5fbf;
+    --accent-ink: #ffffff;
+    --help-bg: #fff3c4;
+    --help-line: #e0b400;
+    --ok: #1d7a3a;
+    --ok-bg: #e3f4e7;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 19px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  .wrap { max-width: 520px; margin: 0 auto; padding: 0 16px 140px; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+
+  /* Role switcher */
+  .roles {
+    position: sticky; top: 0; z-index: 5;
+    background: #2b2b2b; color: #fff;
+    padding: 8px 16px calc(8px);
+  }
+  .roles-inner { max-width: 520px; margin: 0 auto; }
+  .roles-label { font-size: 13px; opacity: .8; margin-bottom: 6px; }
+  .roles-btns { display: flex; gap: 6px; }
+  .roles-btns button {
+    flex: 1; min-height: 44px; border-radius: 10px;
+    border: 2px solid #666; background: transparent; color: #fff;
+    font-size: 16px; font-weight: 600; padding: 4px 6px;
+  }
+  .roles-btns button[aria-pressed="true"] { background: #fff; color: #111; border-color: #fff; }
+
+  /* Header */
+  .date { font-size: 32px; font-weight: 800; margin: 18px 0 2px; letter-spacing: -.01em; }
+  .viewing { font-size: 15px; color: var(--muted); margin-bottom: 12px; }
+
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 14px 16px; margin: 12px 0;
+  }
+  .status-name { font-size: 24px; font-weight: 800; }
+  .status-line { font-size: 21px; margin-top: 2px; }
+  .latest { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 17px; }
+  .latest b { display: block; font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+
+  h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+  ul.plain { list-style: none; margin: 0; padding: 0; }
+  ul.plain li { padding: 8px 0; border-top: 1px solid #eee; }
+  ul.plain li:first-child { border-top: 0; padding-top: 2px; }
+
+  /* Help card */
+  .help { background: var(--help-bg); border: 2px solid var(--help-line); }
+  .help.claimed { background: var(--ok-bg); border-color: var(--ok); }
+  .help h2 { color: #6b5200; }
+  .help.claimed h2 { color: var(--ok); }
+  .help-text { font-size: 21px; font-weight: 700; }
+  .help-state { font-size: 17px; margin-top: 6px; }
+  .btn-claim {
+    margin-top: 10px; width: 100%; min-height: 56px; border-radius: 12px;
+    border: 0; background: var(--ink); color: #fff; font-weight: 700; font-size: 20px;
+  }
+
+  /* Meds */
+  .med { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid #eee; }
+  .med:first-of-type { border-top: 0; }
+  .med-name { flex: 1; }
+  .med-name small { display: block; color: var(--muted); font-size: 15px; }
+  .dose {
+    min-width: 70px; min-height: 48px; border-radius: 10px;
+    border: 2px solid var(--line); background: #fff; font-weight: 700; font-size: 17px;
+  }
+  .dose.done { background: var(--ok-bg); border-color: var(--ok); color: var(--ok); }
+  .dose:disabled { cursor: default; }
+  .dose.na { visibility: hidden; }
+
+  /* Updates */
+  .upd { padding: 10px 0; border-top: 1px solid #eee; }
+  .upd:first-child { border-top: 0; padding-top: 2px; }
+  .upd-meta { font-size: 15px; color: var(--muted); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .upd-text { font-size: 19px; margin-top: 2px; }
+  .upd.new { animation: flash 2.4s ease-out; border-radius: 8px; }
+  @keyframes flash { 0% { background: #fff3c4; } 100% { background: transparent; } }
+  .tag { font-size: 13px; font-weight: 700; padding: 2px 8px; border-radius: 999px; color: #111; }
+  .t-Meals { background: #ffe0c2; } .t-Mood { background: #dcd6ff; } .t-Meds { background: #cdeffd; }
+  .t-Visit { background: #d5f3d5; } .t-Other { background: #e6e6e6; }
+
+  /* Sharing */
+  table.share { width: 100%; border-collapse: collapse; font-size: 17px; }
+  table.share th { font-size: 14px; color: var(--muted); font-weight: 700; text-align: center; padding: 4px; }
+  table.share th:first-child { text-align: left; }
+  table.share td { padding: 6px 4px; border-top: 1px solid #eee; text-align: center; }
+  table.share td:first-child { text-align: left; }
+  .toggle {
+    min-width: 76px; min-height: 44px; border-radius: 10px; font-weight: 700; font-size: 15px;
+    border: 2px solid var(--line); background: #fff; color: #888;
+  }
+  .toggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .note { font-size: 15px; color: var(--muted); margin-top: 8px; }
+
+  .reset { display: block; margin: 24px auto 0; background: none; border: 0; color: var(--muted); text-decoration: underline; font-size: 15px; padding: 12px; }
+
+  /* Bottom bar */
+  .bar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 6;
+    background: rgba(244,241,234,.96); border-top: 1px solid var(--line);
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  }
+  .bar-inner { max-width: 520px; margin: 0 auto; display: flex; gap: 10px; }
+  .btn-add {
+    flex: 2; min-height: 64px; border-radius: 16px; border: 0;
+    background: var(--accent); color: var(--accent-ink); font-size: 22px; font-weight: 800;
+  }
+  .btn-help {
+    flex: 1; min-height: 64px; border-radius: 16px; border: 2px solid var(--help-line);
+    background: var(--help-bg); color: #4a3900; font-size: 18px; font-weight: 800;
+  }
+
+  /* Sheet */
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 10; display: none; }
+  .scrim.open { display: block; }
+  .sheet {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 11;
+    background: #fff; border-radius: 20px 20px 0 0;
+    padding: 18px 16px calc(18px + env(safe-area-inset-bottom));
+    max-width: 560px; margin: 0 auto; display: none;
+  }
+  .sheet.open { display: block; }
+  .sheet h3 { margin: 0 0 12px; font-size: 24px; }
+  .sheet label { display: block; font-size: 15px; color: var(--muted); font-weight: 700; margin: 10px 0 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    min-height: 48px; padding: 0 16px; border-radius: 999px;
+    border: 2px solid var(--line); background: #fff; font-size: 18px; font-weight: 700;
+  }
+  .chip[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: #fff; }
+  .sheet input[type=text] {
+    width: 100%; font: inherit; font-size: 20px; padding: 14px; min-height: 56px;
+    border: 2px solid var(--line); border-radius: 12px;
+  }
+  .sheet input[type=text]:focus { outline: none; border-color: var(--accent); }
+  .sheet-actions { display: flex; gap: 10px; margin-top: 16px; }
+  .btn-cancel { flex: 1; min-height: 58px; border-radius: 14px; border: 2px solid var(--line); background: #fff; font-weight: 700; }
+  .btn-save { flex: 2; min-height: 58px; border-radius: 14px; border: 0; background: var(--accent); color: #fff; font-size: 21px; font-weight: 800; }
+  .btn-save:disabled { background: #9fb4d6; cursor: default; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 100px; transform: translateX(-50%);
+    background: #111; color: #fff; padding: 12px 20px; border-radius: 999px;
+    font-weight: 700; z-index: 20; display: none;
+  }
+  .toast.show { display: block; }
+
+  /* Current role chip + purpose */
+  .role-chip {
+    display: inline-block; margin-top: 14px; padding: 6px 14px; border-radius: 999px;
+    background: #fff; border: 2px solid var(--ink); font-size: 16px; font-weight: 600;
+  }
+  .role-chip strong { font-weight: 800; }
+  .purpose { font-size: 16px; color: var(--muted); margin-top: 6px; }
+  .sheet .role-chip { margin: 0 0 10px; font-size: 14px; padding: 4px 12px; }
+  .role-chip + .date, .purpose + .date { margin-top: 12px; }
+
+  /* Post confirmation banner */
+  .banner {
+    position: fixed; left: 16px; right: 16px; bottom: 100px; z-index: 20;
+    max-width: 488px; margin: 0 auto; display: none;
+    background: var(--ok); color: #fff; padding: 14px 16px; border-radius: 12px;
+    font-size: 18px; font-weight: 700; box-shadow: 0 4px 16px rgba(0,0,0,.2);
+  }
+  .banner.show { display: block; }
+
+  /* Family read-first view */
+  body.read-first .wrap { padding-bottom: 48px; }
+  body.read-first .status-name { font-size: 30px; }
+  body.read-first .status-line { font-size: 24px; }
+  body.read-first .upd { padding: 14px 0; }
+  body.read-first .upd-text { font-size: 22px; }
+  body.read-first .banner { bottom: 24px; }
+  .btn-react {
+    margin-top: 8px; min-height: 44px; padding: 0 16px; border-radius: 999px;
+    border: 2px solid var(--line); background: #fff; font-size: 16px; font-weight: 700;
+  }
+  .btn-react[aria-pressed="true"] { background: #ffe3ea; border-color: #c2185b; color: #8a0f3d; }
+  .seen { font-size: 14px; font-weight: 700; color: #8a0f3d; margin-top: 4px; }
+</style>
+</head>
+<body>
+
+<div class="roles">
+  <div class="roles-inner">
+    <div class="roles-label">Prototype: who is using the board?</div>
+    <div class="roles-btns" id="roleBtns">
+      <button data-role="caregiver">Caregiver</button>
+      <button data-role="aide">Care aide</button>
+      <button data-role="family">Family</button>
+    </div>
+  </div>
+</div>
+
+<main class="wrap" id="app"></main>
+
+<div class="bar">
+  <div class="bar-inner" id="bar"></div>
+</div>
+
+<div class="scrim" id="scrim"></div>
+
+<!-- Add update sheet -->
+<div class="sheet" id="addSheet" role="dialog" aria-modal="true" aria-labelledby="addTitle">
+  <div class="role-chip sheet-role"></div>
+  <h3 id="addTitle">Add update</h3>
+  <label for="addText">What happened?</label>
+  <input type="text" id="addText" maxlength="120" placeholder="e.g. Ate most of lunch" autocomplete="off">
+  <label>Tag (optional)</label>
+  <div class="chips" id="tagChips"></div>
+  <div class="sheet-actions">
+    <button class="btn-cancel" data-close>Cancel</button>
+    <button class="btn-save" id="addSave" disabled>Save</button>
+  </div>
+</div>
+
+<!-- Need help sheet (caregiver) -->
+<div class="sheet" id="helpSheet" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+  <div class="role-chip sheet-role"></div>
+  <h3 id="helpTitle">Ask family for help</h3>
+  <label for="helpText">What do you need?</label>
+  <input type="text" id="helpText" maxlength="120" placeholder="e.g. Bring supplies Thursday" autocomplete="off">
+  <div class="sheet-actions">
+    <button class="btn-cancel" data-close>Cancel</button>
+    <button class="btn-save" id="helpSave" disabled>Post request</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<div class="banner" id="banner" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  var TAGS = ['Meals', 'Mood', 'Meds', 'Visit', 'Other'];
+  var ROLE_NAMES = { caregiver: 'Caregiver', aide: 'Care aide', family: 'Family' };
+  var AUTHOR = { caregiver: 'Connie (caregiver)', aide: 'Care aide', family: 'Sam (family)' };
+  var PURPOSE = {
+    caregiver: 'You control what others see and can post updates and help requests.',
+    aide: "Read today's plan and post quick updates during your shift.",
+    family: "See how they're doing and respond to help requests."
+  };
+  var SECTIONS = [
+    { key: 'plan', label: "Today's plan" },
+    { key: 'meds', label: 'Meds (full detail)' },
+    { key: 'visits', label: "Who's coming" },
+    { key: 'updates', label: 'Latest updates' }
+  ];
+  var STORE = 'careboard-v1';
+  var ROLE_STORE = 'careboard-role';
+
+  function nowMins() { var d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
+
+  function seed() {
+    // Seed update times are relative to "now" so a new update always lands on top.
+    var n = nowMins();
+    var offsets = [35, 95, 170, 260, 340];
+    var items = [
+      { tag: 'Meals', text: 'Ate most of her meal, drank a full glass of water', by: 'Priya (care aide)' },
+      { tag: 'Mood', text: 'Calm and chatty, asked about the garden', by: 'Priya (care aide)' },
+      { tag: 'Visit', text: 'Neighbor Ruth stopped by for 20 min', by: 'Connie (caregiver)' },
+      { tag: 'Meds', text: 'Morning pills taken with breakfast', by: 'Connie (caregiver)' },
+      { tag: 'Other', text: 'Slept through the night, up at 7', by: 'Connie (caregiver)' }
+    ];
+    var updates = items.map(function (it, i) {
+      var m = Math.max(n - offsets[i], (items.length - i) * 5);
+      return { id: 's' + i, mins: m, tag: it.tag, text: it.text, by: it.by };
+    });
+    return {
+      recipient: 'Maria',
+      status: 'Calm day so far, eating well',
+      plan: [
+        'Short walk after lunch if she feels steady',
+        'Physical therapy exercises, 4:00p',
+        'Video call with Sam, 6:30p'
+      ],
+      meds: [
+        { name: 'Lisinopril', dose: '10 mg, with food', am: true, pm: null },
+        { name: 'Donepezil', dose: '5 mg', am: true, pm: false }
+      ],
+      visits: [
+        { who: 'Jamal (care aide)', when: '3:00p – 7:00p' },
+        { who: 'Sam (video call)', when: '6:30p' }
+      ],
+      updates: updates,
+      help: [
+        { id: 'h1', text: 'Bring incontinence supplies Thursday', state: 'open' }
+      ],
+      share: {
+        aide: { plan: true, meds: true, visits: true, updates: true },
+        family: { plan: true, meds: false, visits: true, updates: true }
+      }
+    };
+  }
+
+  function load() {
+    try {
+      var raw = localStorage.getItem(STORE);
+      if (raw) return JSON.parse(raw);
+    } catch (e) {}
+    return seed();
+  }
+  function save() { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) {} }
+  function loadRole() {
+    try { var r = localStorage.getItem(ROLE_STORE); if (ROLE_NAMES[r]) return r; } catch (e) {}
+    return 'caregiver';
+  }
+  function saveRole() { try { localStorage.setItem(ROLE_STORE, role); } catch (e) {} }
+
+  var state = load();
+  var role = loadRole();
+  var flashId = null;
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function fmtTime(m) {
+    var h = Math.floor(m / 60), mm = m % 60;
+    var ap = h >= 12 ? 'p' : 'a';
+    var h12 = h % 12 === 0 ? 12 : h % 12;
+    return h12 + ':' + (mm < 10 ? '0' : '') + mm + ap;
+  }
+  function todayLabel() {
+    var d = new Date();
+    var days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    var mons = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return 'Today, ' + days[d.getDay()] + ' ' + mons[d.getMonth()] + ' ' + d.getDate();
+  }
+  function canSee(key) {
+    if (role === 'caregiver') return true;
+    return !!state.share[role][key];
+  }
+
+  /* ---------- Render ---------- */
+  function render() {
+    document.querySelectorAll('#roleBtns button').forEach(function (b) {
+      b.setAttribute('aria-pressed', b.dataset.role === role ? 'true' : 'false');
+    });
+
+    var readFirst = role === 'family';
+    document.body.classList.toggle('read-first', readFirst);
+
+    var chip = 'Viewing as: <strong>' + ROLE_NAMES[role] + '</strong>';
+    document.querySelectorAll('.sheet-role').forEach(function (el) { el.innerHTML = chip; });
+
+    var h = '';
+    h += '<div class="role-chip">' + chip + '</div>';
+    h += '<div class="purpose">' + PURPOSE[role] + '</div>';
+    h += '<div class="date">' + todayLabel() + '</div>';
+
+    // Status card (+ latest update, so "how is she today" is answered at a glance).
+    // In the family read-first view the full update list sits directly below, so skip the snippet.
+    h += '<section class="card">';
+    h += '<div class="status-name">' + esc(state.recipient) + '</div>';
+    h += '<div class="status-line">' + esc(state.status) + '</div>';
+    if (!readFirst && canSee('updates') && state.updates.length) {
+      var u = state.updates[0];
+      h += '<div class="latest"><b>Latest update</b>' + fmtTime(u.mins) + ' · ' + esc(u.text) + '</div>';
+    }
+    h += '</section>';
+
+    if (readFirst) {
+      // Read-first: status, then latest updates, then help requests, then the rest.
+      if (canSee('updates')) h += SECTION_RENDER.updates();
+      h += helpCards();
+      ['visits', 'plan', 'meds'].forEach(function (k) { if (canSee(k)) h += SECTION_RENDER[k](); });
+    } else {
+      h += helpCards();
+      ['plan', 'meds', 'visits', 'updates'].forEach(function (k) { if (canSee(k)) h += SECTION_RENDER[k](); });
+    }
+
+    if (role === 'caregiver') h += sharingCard();
+
+    h += '<button class="reset" id="resetBtn">Reset demo</button>';
+    document.getElementById('app').innerHTML = h;
+
+    // Bottom bar (none for family: read-first, no Add button)
+    var bar = '';
+    if (role === 'caregiver') bar += '<button class="btn-help" id="openHelp">Need help</button>';
+    if (!readFirst) bar += '<button class="btn-add" id="openAdd">+ Add update</button>';
+    document.getElementById('bar').innerHTML = bar;
+    document.querySelector('.bar').hidden = readFirst;
+
+    flashId = null;
+  }
+
+  function helpCards() {
+    var out = '';
+    state.help.forEach(function (r) {
+      var claimed = r.state === 'claimed';
+      out += '<section class="card help' + (claimed ? ' claimed' : '') + '">';
+      out += '<h2>' + (claimed ? 'Help request — covered' : 'Help needed') + '</h2>';
+      out += '<div class="help-text">' + esc(r.text) + '</div>';
+      if (claimed) {
+        out += '<div class="help-state">✓ Claimed by family</div>';
+      } else if (role === 'family') {
+        out += '<button class="btn-claim" data-claim="' + r.id + '">I\'ve got it</button>';
+      } else {
+        out += '<div class="help-state">Open — waiting for family</div>';
+      }
+      out += '</section>';
+    });
+    return out;
+  }
+
+  var SECTION_RENDER = {
+    plan: function () {
+      return '<section class="card"><h2>Today\'s plan</h2><ul class="plain">' +
+        state.plan.map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') +
+        '</ul></section>';
+    },
+    meds: function () {
+      var canTick = role !== 'family';
+      var out = '<section class="card"><h2>Meds</h2>';
+      state.meds.forEach(function (m, i) {
+        out += '<div class="med"><div class="med-name">' + esc(m.name) + '<small>' + esc(m.dose) + '</small></div>';
+        ['am', 'pm'].forEach(function (slot) {
+          var v = m[slot];
+          if (v === null) { out += '<button class="dose na" tabindex="-1" aria-hidden="true">–</button>'; return; }
+          out += '<button class="dose' + (v ? ' done' : '') + '" data-med="' + i + '" data-slot="' + slot + '"' +
+            (canTick ? '' : ' disabled') + ' aria-label="' + esc(m.name) + ' ' + slot.toUpperCase() + (v ? ' given' : ' not given') + '">' +
+            (v ? '✓ ' : '') + slot.toUpperCase() + '</button>';
+        });
+        out += '</div>';
+      });
+      if (canTick) out += '<div class="note">Tap AM or PM when given.</div>';
+      return out + '</section>';
+    },
+    visits: function () {
+      return '<section class="card"><h2>Who\'s coming today</h2><ul class="plain">' +
+        state.visits.map(function (v) { return '<li><strong>' + esc(v.when) + '</strong> — ' + esc(v.who) + '</li>'; }).join('') +
+        '</ul></section>';
+    },
+    updates: function () {
+      var out = '<section class="card"><h2>Latest updates</h2><div>';
+      state.updates.forEach(function (u) {
+        var react = '';
+        if (role === 'family') {
+          react = '<button class="btn-react" data-react="' + esc(u.id) + '" aria-pressed="' + !!u.seen + '">' +
+            (u.seen ? '♥ Saw this' : '♡ Saw this') + '</button>';
+        } else if (u.seen) {
+          react = '<div class="seen">♥ Sam saw this</div>';
+        }
+        out += '<div class="upd' + (u.id === flashId ? ' new' : '') + '">' +
+          '<div class="upd-meta"><strong>' + fmtTime(u.mins) + '</strong>' +
+          (u.tag ? '<span class="tag t-' + esc(u.tag) + '">' + esc(u.tag) + '</span>' : '') +
+          '<span>' + esc(u.by) + '</span></div>' +
+          '<div class="upd-text">' + esc(u.text) + '</div>' + react + '</div>';
+      });
+      return out + '</div></section>';
+    }
+  };
+
+  function sharingCard() {
+    var out = '<section class="card"><h2>Sharing — what others can see</h2>';
+    out += '<table class="share"><thead><tr><th></th><th>Care aide</th><th>Family</th></tr></thead><tbody>';
+    SECTIONS.forEach(function (s) {
+      out += '<tr><td>' + s.label + '</td>';
+      ['aide', 'family'].forEach(function (r) {
+        var on = !!state.share[r][s.key];
+        out += '<td><button class="toggle" data-share-role="' + r + '" data-share-key="' + s.key + '" aria-pressed="' + on + '">' +
+          (on ? 'Shown' : 'Hidden') + '</button></td>';
+      });
+      out += '</tr>';
+    });
+    out += '</tbody></table>';
+    out += '<div class="note">Hidden sections don\'t appear at all for that person. Help requests are always shown.</div>';
+    return out + '</section>';
+  }
+
+  /* ---------- Sheets ---------- */
+  var scrim = document.getElementById('scrim');
+  var addSheet = document.getElementById('addSheet');
+  var helpSheet = document.getElementById('helpSheet');
+  var addText = document.getElementById('addText');
+  var addSave = document.getElementById('addSave');
+  var helpText = document.getElementById('helpText');
+  var helpSave = document.getElementById('helpSave');
+  var pickedTag = null;
+
+  function renderChips() {
+    document.getElementById('tagChips').innerHTML = TAGS.map(function (t) {
+      return '<button class="chip" data-tag="' + t + '" aria-pressed="' + (pickedTag === t) + '">' + t + '</button>';
+    }).join('');
+  }
+  function openSheet(el) {
+    scrim.classList.add('open');
+    el.classList.add('open');
+  }
+  function closeSheets() {
+    scrim.classList.remove('open');
+    addSheet.classList.remove('open');
+    helpSheet.classList.remove('open');
+    document.activeElement && document.activeElement.blur();
+  }
+  function openAdd() {
+    pickedTag = null; addText.value = ''; addSave.disabled = true;
+    renderChips();
+    openSheet(addSheet);
+    addText.focus(); // straight to typing: Add -> type -> Save
+  }
+  function saveAdd() {
+    var text = addText.value.trim();
+    if (!text) return;
+    var u = { id: 'u' + Date.now(), mins: nowMins(), tag: pickedTag, text: text, by: AUTHOR[role] };
+    state.updates.unshift(u);
+    flashId = u.id;
+    save(); closeSheets(); render();
+    banner('Posted, ' + audience());
+    var el = document.querySelector('.upd.new');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  // Who can see a new update, from the poster's role and the caregiver's sharing settings.
+  function audience() {
+    var who = [];
+    if (role !== 'caregiver') who.push('Connie');
+    if (state.share.family.updates) who.push('family');
+    if (state.share.aide.updates) who.push('care staff');
+    if (!who.length) return 'visible only to you';
+    if (who.length === 1) return 'visible to ' + who[0];
+    return 'visible to ' + who.slice(0, -1).join(', ') + ' and ' + who[who.length - 1];
+  }
+  function openHelp() {
+    helpText.value = ''; helpSave.disabled = true;
+    openSheet(helpSheet);
+    setTimeout(function () { helpText.focus(); }, 50);
+  }
+  function saveHelp() {
+    var text = helpText.value.trim();
+    if (!text) return;
+    state.help.unshift({ id: 'h' + Date.now(), text: text, state: 'open' });
+    save(); closeSheets(); render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    toast('Request posted to family');
+  }
+
+  var toastTimer;
+  function toast(msg) {
+    var t = document.getElementById('toast');
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove('show'); }, 1800);
+  }
+  var bannerTimer;
+  function banner(msg) {
+    var b = document.getElementById('banner');
+    b.textContent = msg; b.classList.add('show');
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(function () { b.classList.remove('show'); }, 3500);
+  }
+
+  /* ---------- Events ---------- */
+  document.getElementById('roleBtns').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    role = b.dataset.role; saveRole(); closeSheets(); render();
+    window.scrollTo(0, 0);
+  });
+
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (t.closest('#openAdd')) return openAdd();
+    if (t.closest('#openHelp')) return openHelp();
+    if (t.closest('[data-close]') || t === scrim) return closeSheets();
+    if (t.closest('#addSave')) return saveAdd();
+    if (t.closest('#helpSave')) return saveHelp();
+
+    var chip = t.closest('.chip');
+    if (chip) {
+      pickedTag = pickedTag === chip.dataset.tag ? null : chip.dataset.tag; // optional: tap again to clear
+      renderChips();
+      addText.focus();
+      return;
+    }
+    var react = t.closest('[data-react]');
+    if (react) {
+      state.updates.forEach(function (u) { if (u.id === react.dataset.react) u.seen = !u.seen; });
+      save(); render();
+      return;
+    }
+    var claim = t.closest('[data-claim]');
+    if (claim) {
+      state.help.forEach(function (r) { if (r.id === claim.dataset.claim) r.state = 'claimed'; });
+      save(); render(); toast('Thanks — Connie will see you\'ve got it');
+      return;
+    }
+    var dose = t.closest('.dose[data-med]');
+    if (dose && !dose.disabled) {
+      var m = state.meds[+dose.dataset.med];
+      m[dose.dataset.slot] = !m[dose.dataset.slot];
+      save(); render();
+      return;
+    }
+    var tog = t.closest('[data-share-role]');
+    if (tog) {
+      var s = state.share[tog.dataset.shareRole];
+      s[tog.dataset.shareKey] = !s[tog.dataset.shareKey];
+      save(); render();
+      return;
+    }
+    if (t.closest('#resetBtn')) {
+      state = seed(); save(); closeSheets(); render();
+      window.scrollTo(0, 0);
+      toast('Demo reset');
+    }
+  });
+
+  addText.addEventListener('input', function () { addSave.disabled = !addText.value.trim(); });
+  addText.addEventListener('keydown', function (e) { if (e.key === 'Enter') saveAdd(); });
+  helpText.addEventListener('input', function () { helpSave.disabled = !helpText.value.trim(); });
+  helpText.addEventListener('keydown', function (e) { if (e.key === 'Enter') saveHelp(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSheets(); });
+
+  render();
+})();
+</script>
+</body>
+</html>
